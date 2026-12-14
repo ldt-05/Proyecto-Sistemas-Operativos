@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include "../include/os_core.h"
 #include "../include/scheduler.h"
+#include "../include/mmu.h"
 
 #define MAX_LINE_LEN 256
 #define MAX_TOKENS 16
@@ -90,14 +91,14 @@ static int siguiente_pid_libre(void) {
 // COMANDOS DE LUIS (40%)
 // ============================================================================
 
-// 1. Comando: create <nombre> <burst> [prioridad]
+// 1. Comando: create <nombre> <burst> <tam_kb> [prioridad]
 static void ejecutar_create(int token_count, char* tokens[]) {
-    if (token_count < 3) {
-        printf("[ERROR DE SINTAXIS]: Parámetros insuficientes. Uso correcto: create <nombre> <burst_time> [prioridad]\n");
+    if (token_count < 4) {
+        printf("[ERROR DE SINTAXIS]: Parámetros insuficientes. Uso correcto: create <nombre> <burst_time> <tam_kb> [prioridad]\n");
         return;
     }
-    if (token_count > 4) {
-        printf("[ERROR DE SINTAXIS]: Demasiados parámetros. Uso correcto: create <nombre> <burst_time> [prioridad]\n");
+    if (token_count > 5) {
+        printf("[ERROR DE SINTAXIS]: Demasiados parámetros. Uso correcto: create <nombre> <burst_time> <tam_kb> [prioridad]\n");
         return;
     }
 
@@ -113,9 +114,15 @@ static void ejecutar_create(int token_count, char* tokens[]) {
         return;
     }
 
+    int tam_kb = 0;
+    if (!parse_int(tokens[3], &tam_kb) || tam_kb <= 0) {
+        printf("[ERROR DE TIPO]: El tamaño en KB (tam_kb) debe ser un número entero mayor a 0.\n");
+        return;
+    }
+
     int prioridad = 3; // Prioridad por defecto según la especificación
-    if (token_count == 4) {
-        if (!parse_int(tokens[3], &prioridad)) {
+    if (token_count == 5) {
+        if (!parse_int(tokens[4], &prioridad)) {
             printf("[ERROR DE TIPO]: La prioridad debe ser un número entero entre 1 y 5.\n");
             return;
         }
@@ -125,7 +132,7 @@ static void ejecutar_create(int token_count, char* tokens[]) {
         }
     }
 
-    // Sección Crítica: Inserción en la tabla de procesos compartida
+    // Sección Crítica: Inserción en la tabla de procesos compartida y registro en la MMU
     pthread_mutex_lock(&mutex_sistema);
 
     if (num_procesos >= MAX_PROCESOS) {
@@ -137,6 +144,12 @@ static void ejecutar_create(int token_count, char* tokens[]) {
     int nuevo_pid = siguiente_pid_libre();
     if (nuevo_pid == 0) {
         printf("[ERROR DEL SISTEMA]: No hay PID disponibles.\n");
+        pthread_mutex_unlock(&mutex_sistema);
+        return;
+    }
+
+    if (!mmu_registrar_proceso(nuevo_pid, burst, tam_kb)) {
+        printf("[ERROR DEL SISTEMA]: No se pudo registrar la tabla de páginas en la MMU.\n");
         pthread_mutex_unlock(&mutex_sistema);
         return;
     }
@@ -159,8 +172,8 @@ static void ejecutar_create(int token_count, char* tokens[]) {
 
     num_procesos++;
 
-    printf("[OK]: Proceso '%s' creado con PID %d en t=%d ticks (Burst: %d, Prioridad: %d, Estado: READY).\n",
-           procesos[idx].nombre, procesos[idx].pid, procesos[idx].tiempo_llegada, burst, prioridad);
+    printf("[OK]: Proceso '%s' creado con PID %d en t=%d ticks (Burst: %d, Tamaño: %d KB, Prioridad: %d, Estado: READY).\n",
+           procesos[idx].nombre, procesos[idx].pid, procesos[idx].tiempo_llegada, burst, tam_kb, prioridad);
 
     pthread_mutex_unlock(&mutex_sistema);
 }
@@ -271,19 +284,23 @@ static void ejecutar_help(int token_count) {
     }
 
     printf("\n================ MANUAL DE COMANDOS DEL SISTEMA ================\n");
-    printf("  create <nom> <burst> [prio] : Crea un nuevo proceso (Prioridad: 1 a 5).\n");
-    printf("  load <archivo.txt>          : Carga procesos por lotes desde un archivo CSV.\n");
-    printf("  ps                          : Muestra la tabla de estados de los procesos.\n");
-    printf("  pcb <PID>                   : Muestra el detalle del PCB de un proceso.\n");
-    printf("  set_sched <RR|SRTF> [q]     : Configura el algoritmo (RR con quantum opcional).\n");
-    printf("  set_speed <ms>              : Configura velocidad del reloj (50 a 5000 ms).\n");
-    printf("  start                       : Inicia o reanuda la simulación de CPU.\n");
-    printf("  pause                       : Pausa la ejecución de la CPU.\n");
-    printf("  gantt                       : Imprime el diagrama de Gantt acumulado.\n");
-    printf("  stats                       : Muestra métricas globales del sistema.\n");
-    printf("  gui                         : Información sobre la interfaz gráfica (Raylib).\n");
-    printf("  help                        : Muestra este manual de ayuda.\n");
-    printf("  exit                        : Detiene y cierra el simulador limpiamente.\n");
+    printf("  create <nom> <burst> <kb> [prio] : Crea un proceso (tam en KB, prio 1..5).\n");
+    printf("  load <archivo.txt>               : Carga lote CSV (5 cols incl. TAM_KB).\n");
+    printf("  ps                               : Muestra tabla de estado de procesos.\n");
+    printf("  pcb <PID>                        : Muestra el PCB detallado de un proceso.\n");
+    printf("  set_sched <RR|SRTF> [q]          : Configura planificador CPU (RR/SRTF).\n");
+    printf("  set_speed <ms>                   : Velocidad del reloj (50 a 5000 ms).\n");
+    printf("  set_repl <FIFO|LRU>              : Politica de reemplazo de paginas MMU.\n");
+    printf("  mem                              : Mapa fisico de la RAM (8 marcos).\n");
+    printf("  pagetable <PID>                  : Tabla de paginas y refs de un proceso.\n");
+    printf("  pagefaults                       : Historial de fallos y reemplazos.\n");
+    printf("  start                            : Inicia o reanuda la simulacion.\n");
+    printf("  pause                            : Pausa el reloj del simulador.\n");
+    printf("  gantt                            : Diagrama de Gantt acumulado.\n");
+    printf("  stats                            : Metricas globales de CPU.\n");
+    printf("  gui                              : Info sobre la interfaz grafica (Raylib).\n");
+    printf("  help                             : Muestra este manual de ayuda.\n");
+    printf("  exit                             : Detiene y cierra el simulador.\n");
     printf("=================================================================\n\n");
 }
 
@@ -313,11 +330,92 @@ static void ejecutar_exit(int token_count) {
 }
 
 // ============================================================================
+// COMANDOS DE MEMORIA PAGINADA - MMU (FASE II - LUIS)
+// ============================================================================
+
+// 7. Comando: set_repl <FIFO|LRU>
+static void ejecutar_set_repl(int token_count, char* tokens[]) {
+    if (token_count < 2) {
+        printf("[ERROR DE SINTAXIS]: Parámetros insuficientes. Uso correcto: set_repl <FIFO|LRU>\n");
+        return;
+    }
+    if (token_count > 2) {
+        printf("[ERROR DE SINTAXIS]: Demasiados parámetros. Uso correcto: set_repl <FIFO|LRU>\n");
+        return;
+    }
+
+    PoliticaReemplazo nueva_politica;
+    if (strcmp(tokens[1], "FIFO") == 0) {
+        nueva_politica = REEMPLAZO_FIFO;
+    } else if (strcmp(tokens[1], "LRU") == 0) {
+        nueva_politica = REEMPLAZO_LRU;
+    } else {
+        printf("[ERROR DE PARAMETRO]: Política no reconocida. Políticas válidas: FIFO, LRU.\n");
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_sistema);
+    mmu_set_politica(nueva_politica);
+    pthread_mutex_unlock(&mutex_sistema);
+
+    printf("Política de reemplazo: %s.\n", tokens[1]);
+}
+
+// 8. Comando: mem
+static void ejecutar_mem(int token_count) {
+    if (token_count > 1) {
+        printf("[ERROR DE SINTAXIS]: El comando 'mem' no recibe parámetros.\n");
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_sistema);
+    mmu_imprimir_mem();
+    pthread_mutex_unlock(&mutex_sistema);
+}
+
+// 9. Comando: pagetable <PID>
+static void ejecutar_pagetable(int token_count, char* tokens[]) {
+    if (token_count < 2) {
+        printf("[ERROR DE SINTAXIS]: Parámetros insuficientes. Uso correcto: pagetable <PID>\n");
+        return;
+    }
+    if (token_count > 2) {
+        printf("[ERROR DE SINTAXIS]: Demasiados parámetros. Uso correcto: pagetable <PID>\n");
+        return;
+    }
+
+    int target_pid = 0;
+    if (!parse_int(tokens[1], &target_pid) || target_pid <= 0) {
+        printf("[ERROR DE TIPO]: El PID debe ser un número entero positivo.\n");
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_sistema);
+    bool encontrado = mmu_imprimir_pagetable(target_pid);
+    if (!encontrado) {
+        printf("[ERROR]: No se encontró ningún proceso con PID %d.\n", target_pid);
+    }
+    pthread_mutex_unlock(&mutex_sistema);
+}
+
+// 10. Comando: pagefaults
+static void ejecutar_pagefaults(int token_count) {
+    if (token_count > 1) {
+        printf("[ERROR DE SINTAXIS]: El comando 'pagefaults' no recibe parámetros.\n");
+        return;
+    }
+
+    pthread_mutex_lock(&mutex_sistema);
+    mmu_imprimir_pagefaults();
+    pthread_mutex_unlock(&mutex_sistema);
+}
+
+// ============================================================================
 // COMANDO DE CARGA POR LOTES (JUAN - 20%)
 // ============================================================================
 
 #define MAX_LINEA_LOTE 512
-#define CAMPOS_LOTE 4
+#define CAMPOS_LOTE 5
 
 // Datos temporales de un proceso antes de incorporarlo al sistema.
 typedef struct {
@@ -325,6 +423,7 @@ typedef struct {
     int burst;
     int prioridad;
     int llegada;
+    int tam_kb;
 } RegistroLote;
 
 // Identificadores de las columnas del archivo.
@@ -332,7 +431,8 @@ enum {
     COL_NOMBRE,
     COL_BURST,
     COL_PRIORIDAD,
-    COL_LLEGADA
+    COL_LLEGADA,
+    COL_TAM_KB
 };
 
 // Identifica los encabezados admitidos por el parser.
@@ -363,7 +463,8 @@ static int columna_lote(const char* texto) {
     }
 
     if (strcmp(etiqueta, "prioridad") == 0 ||
-        strcmp(etiqueta, "priority") == 0) {
+        strcmp(etiqueta, "priority") == 0 ||
+        strcmp(etiqueta, "prio") == 0) {
         return COL_PRIORIDAD;
     }
 
@@ -372,6 +473,16 @@ static int columna_lote(const char* texto) {
         strcmp(etiqueta, "arrival_time") == 0 ||
         strcmp(etiqueta, "llegada") == 0) {
         return COL_LLEGADA;
+    }
+
+    if (strcmp(etiqueta, "tam_kb") == 0 ||
+        strcmp(etiqueta, "tam") == 0 ||
+        strcmp(etiqueta, "tamano") == 0 ||
+        strcmp(etiqueta, "size") == 0 ||
+        strcmp(etiqueta, "size_kb") == 0 ||
+        strcmp(etiqueta, "memoria") == 0 ||
+        strcmp(etiqueta, "kb") == 0) {
+        return COL_TAM_KB;
     }
 
     return -1;
@@ -471,6 +582,14 @@ static bool interpretar_registro_lote(
         return false;
     }
 
+    // Validar tamaño en KB mayor a 0.
+    if (!parse_int(
+            campos[posiciones[COL_TAM_KB]],
+            &registro->tam_kb) ||
+        registro->tam_kb <= 0) {
+        return false;
+    }
+
     strncpy(registro->nombre, nombre, MAX_NOMBRE_LEN - 1);
     registro->nombre[MAX_NOMBRE_LEN - 1] = '\0';
 
@@ -508,7 +627,7 @@ static void ejecutar_load(int token_count, char* tokens[]) {
     int linea_num = 0;
 
     // Orden predeterminado de las columnas.
-    int posiciones[CAMPOS_LOTE] = {0, 1, 2, 3};
+    int posiciones[CAMPOS_LOTE] = {0, 1, 2, 3, 4};
 
     bool primera_fila = true;
     bool valido = true;
@@ -555,7 +674,7 @@ static void ejecutar_load(int token_count, char* tokens[]) {
 
         if (!separar_csv_lote(texto, campos)) {
             printf("[ERROR DE FORMATO]: Línea %d. "
-                   "Se requieren cuatro campos CSV.\n",
+                   "Se requieren cinco campos CSV.\n",
                    linea_num);
 
             valido = false;
@@ -568,7 +687,7 @@ static void ejecutar_load(int token_count, char* tokens[]) {
 
             int reconocidas = 0;
             int nuevas_posiciones[CAMPOS_LOTE] = {
-                -1, -1, -1, -1
+                -1, -1, -1, -1, -1
             };
 
             for (int i = 0; i < CAMPOS_LOTE; i++) {
@@ -625,8 +744,8 @@ static void ejecutar_load(int token_count, char* tokens[]) {
                 campos, posiciones, &lote[total])) {
 
             printf("[ERROR DE VALIDACION]: Línea %d. "
-                   "Verifique nombre, burst, "
-                   "prioridad y tiempo de llegada.\n",
+                   "Verifique nombre, burst, prioridad, "
+                   "tiempo de llegada y tam_kb.\n",
                    linea_num);
 
             valido = false;
@@ -698,7 +817,23 @@ static void ejecutar_load(int token_count, char* tokens[]) {
         return;
     }
 
-    // 12. Instanciar los PCB del lote.
+    // 12. Registrar primero todas las entradas en la MMU (inserción atómica).
+    for (int i = 0; i < total; i++) {
+        if (!mmu_registrar_proceso(
+                pid_inicial + i,
+                lote[i].burst,
+                lote[i].tam_kb)) {
+            for (int k = 0; k < i; k++) {
+                mmu_liberar_proceso(pid_inicial + k);
+            }
+            printf("[ERROR DEL SISTEMA]: No se pudo registrar la memoria "
+                   "del lote en la MMU.\n");
+            pthread_mutex_unlock(&mutex_sistema);
+            return;
+        }
+    }
+
+    // 13. Instanciar los PCB del lote.
     for (int i = 0; i < total; i++) {
 
         PCB* p = &procesos[num_procesos++];
@@ -737,7 +872,7 @@ static void ejecutar_load(int token_count, char* tokens[]) {
 
     pthread_mutex_unlock(&mutex_sistema);
 
-    // 13. Confirmar la carga exitosa.
+    // 14. Confirmar la carga exitosa.
     printf("[OK]: Se cargaron %d procesos desde '%s'.\n",
            total, tokens[1]);
 
@@ -755,7 +890,7 @@ void* HiloCLI(void* arg) {
 
     printf("\n==================================================\n");
     printf("  Simulador de Kernel y Gestor de Procesos (CLI)  \n");
-    printf("  Fase I - Escribe 'help' para ver los comandos.  \n");
+    printf("  Fase II (CPU + MMU) - Escribe 'help' para ayuda.\n");
     printf("==================================================\n\n");
 
     while (true) {
@@ -789,13 +924,21 @@ void* HiloCLI(void* arg) {
 
         char* cmd = tokens[0];
 
-        // 1. Comandos de Luis (40%)
+        // 1. Comandos de CLI y Memoria (Luis)
         if (strcmp(cmd, "create") == 0) {
             ejecutar_create(token_count, tokens);
         } else if (strcmp(cmd, "ps") == 0) {
             ejecutar_ps(token_count);
         } else if (strcmp(cmd, "pcb") == 0) {
             ejecutar_pcb(token_count, tokens);
+        } else if (strcmp(cmd, "set_repl") == 0) {
+            ejecutar_set_repl(token_count, tokens);
+        } else if (strcmp(cmd, "mem") == 0) {
+            ejecutar_mem(token_count);
+        } else if (strcmp(cmd, "pagetable") == 0) {
+            ejecutar_pagetable(token_count, tokens);
+        } else if (strcmp(cmd, "pagefaults") == 0) {
+            ejecutar_pagefaults(token_count);
         } else if (strcmp(cmd, "help") == 0) {
             ejecutar_help(token_count);
         } else if (strcmp(cmd, "gui") == 0) {
@@ -804,11 +947,11 @@ void* HiloCLI(void* arg) {
             ejecutar_exit(token_count);
             break;
         }
-        // 2. Comando de Carga por Lotes (Juan - 20%)
+        // 2. Comando de Carga por Lotes (5 columnas incl. TAM_KB)
         else if (strcmp(cmd, "load") == 0) {
             ejecutar_load(token_count, tokens);
         }
-        // 3. Comandos del Motor de CPU (Renzo - 40%)
+        // 3. Comandos del Motor de CPU (Renzo)
         else if (comando_motor(token_count, tokens)) {
             // Atendido por el motor: set_sched, set_speed, start, pause, gantt, stats
         } else {

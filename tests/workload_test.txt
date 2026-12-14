@@ -1,6 +1,6 @@
-nombre,burst,prioridad,tiempo_llegada
-Proceso_A,5,2,0
-Proceso_B,3,1,2
-Proceso_C,4,3,4
-Proceso_D,2,2,1
-Proceso_E,6,4,6
+nombre,burst,prioridad,tiempo_llegada,tam_kb
+Proceso_A,5,2,0,32
+Proceso_B,3,1,2,24
+Proceso_C,4,3,4,40
+Proceso_D,2,2,1,16
+Proceso_E,6,4,6,32

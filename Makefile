@@ -1,5 +1,6 @@
 CC = gcc
-SRC = src/main.c src/cli.c src/scheduler.c
+MMU_SRC := $(if $(wildcard src/mmu.c),src/mmu.c,tests/mmu_stub.c)
+SRC = src/main.c src/cli.c src/scheduler.c $(MMU_SRC)
 
 ifeq ($(OS),Windows_NT)
 	CFLAGS = -std=c11 -Wall -Wextra -pthread -lmingw32 -mconsole

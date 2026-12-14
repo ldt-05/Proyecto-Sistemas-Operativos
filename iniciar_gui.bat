@@ -33,8 +33,18 @@ if "%NECESITA_COMPILAR%"=="1" (
         exit /b 1
     )
 
+    set "MMU_SRC=tests/mmu_stub.c"
+    if exist "src\mmu.c" (
+        set "MMU_SRC=src/mmu.c"
+    ) else (
+        echo [AVISO] No se encontro src\mmu.c; compilando con stub temporal tests\mmu_stub.c.
+    )
+
+    set "GUI_EXTRA="
+    if exist "gui\gui_mem.c" set "GUI_EXTRA=gui/gui_mem.c"
+
     echo [1/2] Compilando version consola ^(simulador_so.exe^)...
-    gcc src/main.c src/cli.c src/scheduler.c -o simulador_so.exe -std=c11 -O2 -Wall -Wextra -pthread -lmingw32 -mconsole
+    gcc src/main.c src/cli.c src/scheduler.c !MMU_SRC! -o simulador_so.exe -std=c11 -O2 -Wall -Wextra -pthread -lmingw32 -mconsole
     if errorlevel 1 (
         echo [ERROR] Fallo la compilacion de simulador_so.exe.
         if "%SOLO_COMPILAR%"=="0" pause
@@ -43,9 +53,9 @@ if "%NECESITA_COMPILAR%"=="1" (
 
     echo [2/2] Compilando interfaz grafica Raylib ^(gui\simulador_gui.exe^)...
     if exist "C:\msys64\ucrt64\include\raylib.h" (
-        gcc gui/gui_main.c gui/gui.c gui/gui_style.c gui/gui_data.c gui/gui_gantt.c src/cli.c src/scheduler.c -o gui/simulador_gui.exe -std=c11 -O2 -Wall -Wextra -pthread -IC:/msys64/ucrt64/include -LC:/msys64/ucrt64/lib -lraylib -lm
+        gcc gui/gui_main.c gui/gui.c gui/gui_style.c gui/gui_data.c gui/gui_gantt.c !GUI_EXTRA! src/cli.c src/scheduler.c !MMU_SRC! -o gui/simulador_gui.exe -std=c11 -O2 -Wall -Wextra -pthread -IC:/msys64/ucrt64/include -LC:/msys64/ucrt64/lib -lraylib -lm
     ) else (
-        gcc gui/gui_main.c gui/gui.c gui/gui_style.c gui/gui_data.c gui/gui_gantt.c src/cli.c src/scheduler.c -o gui/simulador_gui.exe -std=c11 -O2 -Wall -Wextra -pthread -lraylib -lm
+        gcc gui/gui_main.c gui/gui.c gui/gui_style.c gui/gui_data.c gui/gui_gantt.c !GUI_EXTRA! src/cli.c src/scheduler.c !MMU_SRC! -o gui/simulador_gui.exe -std=c11 -O2 -Wall -Wextra -pthread -lraylib -lm
     )
     if errorlevel 1 (
         echo [ERROR] Fallo la compilacion de gui\simulador_gui.exe.
