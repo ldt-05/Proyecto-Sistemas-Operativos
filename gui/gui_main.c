@@ -1,10 +1,13 @@
 #include "gui.h"
 #include "../include/os_core.h"
 #include "../include/scheduler.h"
+#include "../include/mmu.h"
 
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -27,15 +30,21 @@ int main(void) {
     SetConsoleCP(CP_UTF8);
 #endif
 
+    // Inicializar la MMU antes de arrancar los hilos del simulador.
+    srand((unsigned int)time(NULL));
+    mmu_inicializar();
+
     // Inicializar el mecanismo de sincronizacion.
     if (pthread_mutex_init(&mutex_sistema, NULL) != 0) {
         fprintf(stderr, "No se pudo iniciar el mutex.\n");
+        mmu_liberar_todo();
         return 1;
     }
 
     // Iniciar el hilo del motor de planificacion.
     if (!motor_iniciar()) {
         fprintf(stderr, "No se pudo iniciar el motor.\n");
+        mmu_liberar_todo();
         pthread_mutex_destroy(&mutex_sistema);
         return 1;
     }
@@ -55,6 +64,7 @@ int main(void) {
         pthread_mutex_unlock(&mutex_sistema);
 
         motor_finalizar();
+        mmu_liberar_todo();
         pthread_mutex_destroy(&mutex_sistema);
 
         return 1;
@@ -83,6 +93,7 @@ int main(void) {
 
     // Finalizar el motor y liberar los recursos.
     motor_finalizar();
+    mmu_liberar_todo();
     pthread_mutex_destroy(&mutex_sistema);
 
     return 0;

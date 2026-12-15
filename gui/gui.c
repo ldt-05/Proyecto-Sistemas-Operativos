@@ -1,6 +1,7 @@
 #include "gui.h"
 #include "gui_data.h"
 #include "gui_gantt.h"
+#include "gui_mem.h"
 #include "gui_style.h"
 
 #include "raylib.h"
@@ -340,6 +341,16 @@ static void dibujar_tabla(
     }
 }
 
+// Devuelve true solo al pulsar una pestana; no modifica el motor.
+static bool dibujar_pestana(const char* nombre, Rectangle area, bool activa) {
+    bool hover = CheckCollisionPointRec(GetMousePosition(), area);
+    DrawRectangleRec(area, activa ? (Color){52, 82, 116, 255} : PANEL);
+    DrawRectangleLinesEx(area, 1.0f, activa || hover ? RAYWHITE : LINEA);
+    gui_texto(nombre, area.x + (area.width - gui_texto_ancho(nombre, 15))/2,
+              area.y + 6, 15, activa ? RAYWHITE : TEXTO_SUAVE);
+    return hover && IsMouseButtonReleased(MOUSE_LEFT_BUTTON);
+}
+
 /*
  * Ejecuta el ciclo principal de la ventana.
  *
@@ -352,7 +363,7 @@ void gui_ejecutar(void) {
     InitWindow(
         ANCHO_INICIAL,
         ALTO_INICIAL,
-        "Simulador SO - Monitor de Procesos"
+        "Simulador SO - CPU y Memoria"
     );
 
     gui_estilo_inicializar();
@@ -361,6 +372,8 @@ void gui_ejecutar(void) {
     SetTargetFPS(30);
 
     int desplazamiento = 0;
+    int desplazamiento_eventos = 0;
+    bool mostrar_memoria = true;
     GuiSnapshot snapshot;
     bool salir = false;
 
@@ -378,7 +391,7 @@ void gui_ejecutar(void) {
         ClearBackground(FONDO);
 
         gui_texto(
-            "MONITOR DE PROCESOS",
+            "MONITOR DE CPU Y MEMORIA",
             24.0f, 22.0f, 30.0f,
             RAYWHITE
         );
@@ -408,15 +421,24 @@ void gui_ejecutar(void) {
 
         dibujar_resumen(&snapshot, ancho);
 
-        dibujar_tabla(
-            &snapshot,
-            (Rectangle){
-                24, 194,
-                (float)ancho - 48,
-                (float)gantt_y - 206
-            },
-            &desplazamiento
-        );
+        // Las pestanas conservan la tabla de Fase I y el Gantt siempre visible.
+        if (dibujar_pestana("Memoria", (Rectangle){24, 190, 126, 29},
+                            mostrar_memoria)) {
+            mostrar_memoria = true;
+        }
+        if (dibujar_pestana("Procesos", (Rectangle){156, 190, 126, 29},
+                            !mostrar_memoria)) {
+            mostrar_memoria = false;
+        }
+
+        Rectangle contenido = {24, 226, (float)ancho - 48,
+                                (float)gantt_y - 236};
+        if (mostrar_memoria) {
+            gui_dibujar_memoria(&snapshot.memoria, contenido,
+                                &desplazamiento_eventos);
+        } else {
+            dibujar_tabla(&snapshot, contenido, &desplazamiento);
+        }
 
         gui_dibujar_gantt(
             &snapshot,
@@ -429,7 +451,7 @@ void gui_ejecutar(void) {
         );
 
         gui_texto(
-            "Control desde CLI: create, load, start, pause, set_sched, set_speed, exit",
+            "Control desde CLI: create, load, start, pause, set_sched, set_repl, mem, exit",
             26.0f,
             (float)alto - 24.0f,
             14.0f,

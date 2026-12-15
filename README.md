@@ -1,94 +1,95 @@
-# Simulador de Kernel y Gestor de Procesos (Fase I)
+# Simulador de Kernel y Gestión de Memoria Paginada (Fases I y II)
 
-Simulador concurrente en lenguaje **C11** con hilos POSIX (`pthread.h`) y exclusión mutua (`pthread_mutex_t`) que integra una consola interactiva (**Hilo CLI**), un motor de planificación de CPU (**Hilo Motor**) con políticas **Round Robin (RR)** y **SRTF** con expropiación, carga por lotes CSV y una interfaz gráfica opcional en **raylib**.
+Simulador concurrente en **C11** con hilos POSIX (`pthread.h`), planificación de CPU **Round Robin (RR)** y **SRTF**, carga por lotes, paginación bajo demanda con reemplazo local **FIFO/LRU** e interfaz gráfica opcional en **Raylib**.
 
----
+## Arquitectura modular
 
-## Arquitectura Modular
+- `include/os_core.h`: PCB, estados, variables compartidas y `mutex_sistema`. El PCB conserva su responsabilidad de planificación de CPU.
+- `include/scheduler.h` / `src/scheduler.c`: reloj discreto, planificación, expropiación, métricas y Gantt. En Fase II debe invocar la MMU antes de consumir cada tick y liberar marcos al finalizar un proceso.
+- `include/mmu.h` / `src/mmu.c`: contrato y subsistema de memoria independiente, asociado al PCB mediante el PID. RAM de 64 KB, ocho marcos de 8 KB, máximo tres marcos por proceso y política inicial FIFO.
+- `src/cli.c`: consola, validación de entradas, comandos de CPU y memoria y carga por lotes de cinco columnas.
+- `src/main.c`: inicialización y cierre del simulador de consola.
+- `gui/`: monitor de CPU y memoria en Raylib. `gui_data.h/.c` copia PCB, Gantt y `MmuSnapshot` bajo un único `mutex_sistema`; `gui_mem.h/.c` dibuja los marcos, ocupación, política, contadores y eventos sobre esa copia. La ventana se ejecuta en el hilo principal; no se crea un hilo adicional para la MMU.
+- `tests/`: pruebas del motor y módulo provisional `mmu_stub.c`, utilizado únicamente cuando falta el núcleo real.
 
-* `include/os_core.h`: Definición de estados (`NUEVO`, `LISTO`, `EJECUCION`, `BLOQUEADO`, `FINALIZADO`), estructura `PCB`, variables compartidas y `mutex_sistema`.
-* `include/scheduler.h` / `src/scheduler.c`: Motor de CPU discreto (`clock_ticks`), algoritmos `RR` y `SRTF`, expropiación, métricas (`WT`, `TAT`, `RT`, uso de CPU) y registro de Gantt dinámico.
-* `src/cli.c`: Hilo CLI con tokenizador estricto y parser seguro (`strtol`), comandos `create`, `load`, `ps`, `pcb`, `help`, `exit` y despacho al motor (`set_sched`, `set_speed`, `start`, `pause`, `gantt`, `stats`).
-* `src/main.c`: Punto de entrada en modo consola; inicializa el mutex y coordina ambos hilos concurrentes.
-* `gui/`: Interfaz gráfica opcional en tiempo real usando `raylib` (`make -f gui/Makefile`).
-* `tests/`: Batería de pruebas unitarias y de concurrencia (`test_motor.c`) y archivos de prueba CSV (`workload_test.txt`).
+## Compilación y ejecución
 
----
+Desde la raíz del repositorio, con GCC y soporte POSIX/pthreads:
 
-## Compilación y Ejecución
-
-### 1. Modo Consola (Windows MinGW-w64)
-```powershell
-gcc src/*.c -o simulador_so.exe -std=c11 -Wall -Wextra -pthread -lmingw32 -mconsole
-.\simulador_so.exe
-```
-
-### 2. Modo Consola (Linux / WSL / macOS)
 ```bash
-gcc src/*.c -o simulador_so -std=c11 -Wall -Wextra -pthread
+make
 ./simulador_so
 ```
-*(También puedes usar `make` directamente en cualquier plataforma).*
 
-### 3. Modo con Interfaz Gráfica (Bonus con Raylib)
+En Windows con MinGW-w64, `make` genera `simulador_so.exe`; ejecutarlo desde la terminal. En Linux/WSL/macOS se usa el binario sin extensión.
+
+### Interfaz gráfica (opcional)
+
+Instalar Raylib y `pkg-config` según la plataforma. Desde la raíz:
+
 ```bash
 make -f gui/Makefile
 ./gui/simulador_gui
 ```
 
----
+También se puede utilizar `iniciar_gui.sh` (Linux/macOS) o `iniciar_gui.bat` (Windows). La terminal conserva la CLI. La pestaña **Memoria** muestra los ocho marcos físicos, el PID/página o FREE, la política, la ocupación y los contadores de hits, faults, referencias y reemplazos. La rueda del ratón sobre el historial permite consultar eventos anteriores disponibles en el snapshot. La pestaña **Procesos** conserva la tabla de PCBs; el Gantt permanece visible en ambas. Cerrar la GUI no detiene la CLI; escribir `exit` para finalizar todo el simulador.
 
-## Comandos Disponibles en `SO-Shell>`
+> Integración de Fase II: si `src/mmu.c` todavía no existe, el Makefile utiliza `tests/mmu_stub.c`. Este sustituto permite comprobar la CLI y la GUI, pero no realiza paginación real. Los valores de memoria pueden permanecer en cero y los marcos FREE. Para validar los escenarios finales debe estar integrado el núcleo de Renzo con sus hooks en el motor. Limpiar y recompilar (`make clean`, `make`, `make gui`) después de integrar.
+
+## Comandos disponibles en `SO-Shell>`
 
 | Comando | Descripción |
 | :--- | :--- |
-| `create <nombre> <burst> [prio]` | Crea un proceso en `READY` (Prioridad opcional: 1 a 5, defecto 3). |
-| `load <archivo>` | Carga procesos por lotes desde un archivo CSV respetando `ARRIVAL_TIME`. |
-| `ps` | Muestra la tabla de estado actual de todos los procesos. |
-| `pcb <PID>` | Muestra el detalle extendido del PCB del proceso indicado. |
-| `set_sched <RR\|SRTF> [q]` | Configura algoritmo (`RR` con quantum opcional o `SRTF`), incluso en caliente. |
-| `set_speed <ms>` | Configura duración de cada tick de CPU entre 50 y 5000 ms (defecto 1000 ms). |
-| `start` | Inicia o reanuda la ejecución del reloj y planificador. |
-| `pause` | Congela el reloj de la CPU para inspección estática. |
-| `gantt` | Imprime el diagrama de Gantt acumulado hasta el tick actual. |
-| `stats` | Muestra promedios de espera, retorno, respuesta y uso de CPU. |
-| `help` | Despliega el manual de comandos. |
-| `exit` | Detiene ambos hilos limpiamente y libera recursos. |
+| `create <nombre> <burst> <tam_kb> [prio]` | Crea un PCB y registra su tabla de páginas. Burst y tamaño positivos; prioridad 1–5, por defecto 3. |
+| `load <archivo>` | Carga un CSV de cinco columnas: NOMBRE, BURST, PRIORIDAD, ARRIVAL, TAM_KB. |
+| `set_repl <FIFO\|LRU>` | Cambia la política de reemplazo de páginas. |
+| `mem` | Muestra los ocho marcos físicos y su ocupación. |
+| `pagetable <PID>` | Consulta la tabla de páginas y referencias del PID. |
+| `pagefaults` | Consulta el historial y las métricas de memoria. |
+| `ps` / `pcb <PID>` | Tabla de procesos / detalle del PCB. |
+| `set_sched <RR\|SRTF> [q]` | Configura el planificador de CPU. |
+| `set_speed <ms>` | Configura duración de tick (50–5000 ms). |
+| `start` / `pause` | Inicia, reanuda o pausa el motor. |
+| `gantt` / `stats` | Historial y métricas de CPU. |
+| `gui` | Información para iniciar la versión gráfica. |
+| `help` / `exit` | Manual de comandos / cierre del simulador. |
 
----
+## Escenarios oficiales de validación (Fase II)
 
-## Escenarios Oficiales de Prueba
+Ejecutar cada escenario en una sesión nueva con el núcleo MMU real. La secuencia de referencias es aleatoria, por lo que no hay conteos fijos de hits/faults ni garantía de reemplazo en cada corrida.
 
-### Escenario 1 (Interactivo: RR con cambio en caliente a SRTF)
+### Escenario 1: FIFO y RR (quantum 2)
+
 ```text
 set_sched RR 2
-set_speed 1000
-create P1 5 2
-create P2 3 1
-create P3 2 3
+set_speed 3000
+create Proc_A 5 32 1
+create Proc_B 3 16 2
+pagetable 1
+pagetable 2
 start
-ps
-pause
-pcb 1
-set_sched SRTF
-start
-gantt
-stats
 ```
 
-### Escenario 2 (Carga por Lotes `workload_test.txt` con expropiación SRTF)
+Pausar manualmente al tick 3 (`pause`), consultar `mem` y `pagetable 1`, comprobar la correspondencia con el monitor gráfico y capturar la ventana. Reanudar con `start`; al terminar, consultar `mem`, `pagefaults`, `gantt` y `stats`. Los ocho marcos deben quedar FREE.
+
+### Escenario 2: lotes, LRU y SRTF
+
 ```text
+set_repl LRU
 set_sched SRTF
-load workload_test.txt
+set_speed 3000
+load prueba_mem.txt
 start
-gantt
-stats
 ```
-Resultado esperado de `gantt`:
-`[0-1s: Job_A] -> [1-3s: Job_B] -> [3-4s: Job_C] -> [4-7s: Job_A]`
 
-### Pruebas Automatizadas del Motor
+Pausar durante la ejecución para inspeccionar `mem`, `pagetable <PID>` (sustituir por un PID existente) y `pagefaults`. Si hay reemplazo, comprobar que la víctima local tiene la marca de último uso más antigua. Reanudar hasta finalizar y revisar las métricas. Si la cadena aleatoria no produce reemplazo, repetir con una sesión nueva. La asignación y el reemplazo se validan en la MMU, no en el renderizador.
+
+### Pruebas del motor
+
 ```bash
-gcc tests/test_motor.c -o test_motor.exe -std=c11 -Wall -Wextra -pthread
-.\test_motor.exe
+make test
 ```
+
+## Gestión del proyecto
+
+Ramas de Fase II: `renzo/mmu-core` (núcleo), `luis/cli-mmu` (CLI e integración) y `juan/gui-mmu` (GUI e informe). Revisar las PR en ese orden hacia `main`. Los Issues deben reflejar el trabajo real y pasar de To Do a In Progress y a Done después de validar el criterio correspondiente. El informe técnico debe incorporar las capturas reales de ambos escenarios y la declaración de uso de IA.
