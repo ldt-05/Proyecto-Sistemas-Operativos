@@ -56,6 +56,10 @@ bool gui_obtener_snapshot(GuiSnapshot* destino) {
         GUI_MAX_SEGMENTOS
     );
 
+    // La MMU exige que el llamador mantenga mutex_sistema.
+    // CPU, Gantt y RAM pertenecen al mismo instante de simulacion.
+    mmu_copiar_snapshot(&destino->memoria);
+
     // Liberar el acceso a las estructuras compartidas.
     pthread_mutex_unlock(&mutex_sistema);
 

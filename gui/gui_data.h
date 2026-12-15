@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include "../include/os_core.h"
 #include "../include/scheduler.h"
+#include "../include/mmu.h"
 
 #define GUI_MAX_SEGMENTOS 256
 
@@ -22,6 +23,9 @@ typedef struct {
     // Historial de ejecucion de la CPU.
     int total_segmentos;
     GanttVista gantt[GUI_MAX_SEGMENTOS];
+
+    // Copia por valor de la memoria; no contiene punteros al estado compartido.
+    MmuSnapshot memoria;
 
 } GuiSnapshot;
 
