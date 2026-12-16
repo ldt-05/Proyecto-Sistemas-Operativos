@@ -5,6 +5,9 @@
 //   2. (sin mutex)  dormir el retardo real, para que la CLI siga respondiendo.
 //   3. (con mutex)  consumir la rafaga, avanzar el reloj y actualizar metricas.
 //
+// Fase II: antes de consumir la rafaga, el proceso en CPU pide a la MMU la pagina
+// de ese tick (paso 1). Al terminar, la MMU libera sus marcos (paso 3).
+//
 // El reloj solo avanza si hay trabajo. Sin procesos pendientes se queda quieto,
 // asi el Gantt no acumula IDLE al final y el uso de CPU no se distorsiona.
 
@@ -17,6 +20,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "../include/mmu.h"
 #include "../include/os_core.h"
 #include "../include/scheduler.h"
 
@@ -126,6 +130,15 @@ static void despachar(void) {
         p->tiempo_inicio = clock_ticks;
         p->tiempo_respuesta = clock_ticks - p->tiempo_llegada;
     }
+}
+
+// Acceso sincrono a memoria del proceso en CPU, antes de consumir su rafaga.
+// El indice dice en que tick de su rafaga va: 0 la primera vez, 1 la segunda...
+// Si el proceso fue expropiado, al volver sigue donde se quedo y conserva sus marcos.
+static void acceder_memoria(void) {
+    if (actual == SIN_PROCESO) return;
+    PCB* p = &procesos[actual];
+    mmu_acceder_pagina(p->pid, p->burst_inicial - p->burst_restante, clock_ticks);
 }
 
 static bool hay_llegadas_pendientes(void) {
@@ -252,6 +265,7 @@ static void ejecutar_tick(void) {
         p->estado = FINALIZADO;
         p->tiempo_finalizacion = clock_ticks;
         p->tiempo_retorno = p->tiempo_finalizacion - p->tiempo_llegada;
+        mmu_liberar_proceso(p->pid);  // Sus marcos vuelven a FREE
         actual = SIN_PROCESO;
     }
 }
@@ -268,6 +282,7 @@ static void* HiloMotor(void* arg) {
             admitir_llegadas();
             aplicar_expropiacion(elegir_siguiente());
             despachar();
+            acceder_memoria();
             hay_tick = actual != SIN_PROCESO || hay_llegadas_pendientes();
         }
         pthread_mutex_unlock(&mutex_sistema);
